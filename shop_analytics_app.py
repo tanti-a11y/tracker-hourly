@@ -121,6 +121,9 @@ def launch_chrome():
 def prepare(df):
     if df is None or df.empty or "Target Hour" not in df.columns:
         return None
+    # kolom tambahan buatan sendiri di Sheet: buang yang tanpa judul / judul kembar
+    names = df.columns.astype(str).str.strip()
+    df = df.loc[:, (names != "") & ~names.duplicated()].copy()
     th = df["Target Hour"]
     as_num = pd.to_numeric(th, errors="coerce")
     # Google Sheet bisa mengembalikan tanggal sebagai serial number (hari sejak 1899-12-30)
