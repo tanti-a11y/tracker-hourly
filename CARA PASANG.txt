@@ -1,0 +1,34 @@
+SHOP ANALYTICS TRACKER - CARA PASANG
+====================================
+Untuk laptop Windows. Perlu internet.
+
+A. PASANG
+1. Klik kanan file ZIP > Extract All. Jangan jalankan dari dalam ZIP.
+2. Klik dua kali Install.bat. Kalau muncul "Windows protected your PC",
+   klik More info > Run anyway (hanya kalau ZIP ini dari pembuat aplikasi yang kamu kenal).
+3. Tunggu sampai muncul "Selesai". Aplikasi terbuka di browser.
+   Lain kali buka lewat shortcut "Shop Analytics Tracker" di desktop.
+
+B. ATUR (sekali saja)
+Kalau "Google Sheet tujuan" sudah terisi setelah dipasang (paket sudah berisi
+login dan pengaturan), lewati langkah 1 dan 2.
+1. Buat atau siapkan Google Sheet. Akun Google kamu harus bisa mengedit (Editor).
+2. Di aplikasi, tempel link sheet di "Google Sheet tujuan", isi nama tab,
+   lalu klik "Simpan & tes koneksi". Pertama kali akan diminta login Google.
+   Pakai tab kosong; tab yang sudah berisi data lain akan ditolak.
+3. Klik "Buka Chrome khusus", lalu login ke Seller Center di jendela Chrome itu.
+4. Klik "Tes ambil sekarang" dan cocokkan angkanya dengan Seller Center.
+
+C. JALANKAN
+- Ubah "Berhenti pada jam" menjadi 0, lalu klik "Mulai mode jaga".
+  Data diambil tiap jam.
+- Setiap Windows login, pengambilan data jalan otomatis di latar belakang.
+- Laptop harus menyala, tidak sleep, dan tersambung internet.
+
+Catatan: satu sheet/tab sebaiknya hanya diisi oleh satu laptop, supaya data
+antar toko tidak tercampur.
+
+D. UPDATE / CABUT
+- Update: jalankan Install.bat dari ZIP yang baru. Pengaturan dan data tetap ada.
+- Cabut: jalankan Uninstall.bat di folder
+  %LOCALAPPDATA%\ShopAnalyticsTracker

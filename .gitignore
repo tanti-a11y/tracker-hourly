@@ -4,6 +4,11 @@ authorized_user.json
 *.json.bak
 
 # Data & runtime
+config.json
+config.tmp
+app.log
+dist/
+.venv/
 *.csv
 *.sheet_pending.jsonl
 worker.log

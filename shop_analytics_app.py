@@ -4,9 +4,10 @@ Shop Analytics Hourly - panel Streamlit
 Dua mode, otomatis:
 
 * LOKAL (laptop Windows, ada shop_analytics_hourly.py di folder ini)
-  Panel kontrol: mulai/berhenti worker, pantau log, lihat hasil.
+  Panel kontrol: atur Google Sheet tujuan, mulai/berhenti worker, pantau log, lihat hasil.
     py -m pip install -r requirements.txt
     py -m streamlit run shop_analytics_app.py
+  Untuk laptop lain: build_package.ps1 membuat ZIP berisi installer (Install.bat).
 
 * WEB (Streamlit Community Cloud)
   Dashboard saja: membaca data dari Google Sheet yang diisi worker di laptop.
@@ -24,13 +25,17 @@ from pathlib import Path
 import pandas as pd
 import streamlit as st
 
+from app_config import DEFAULT_TAB, load_config, parse_sheet_id, save_config, sheet_url
+
 BASE = Path(__file__).resolve().parent
 WORKER = BASE / "shop_analytics_hourly.py"
 PID_FILE = BASE / "worker.pid"
 LOG_FILE = BASE / "worker.log"
+TOKEN_FILE = BASE / "authorized_user.json"
+ENV = {**os.environ, "PYTHONIOENCODING": "utf-8"}
 
-DEFAULT_SHEET_ID = "1ZXO2y7M8Ggpr4J_4ixSk5tJNSzWTJQTjf579uRpELwg"
-DEFAULT_SHEET_TAB = "Sheet1"
+# hanya untuk dashboard web kalau Secrets tidak berisi [sheet]; di laptop diatur lewat panel
+CLOUD_SHEET_ID = "1ZXO2y7M8Ggpr4J_4ixSk5tJNSzWTJQTjf579uRpELwg"
 
 NUM_COLS = [
     "GMV", "Items Sold", "SKU Orders", "Orders",
@@ -84,10 +89,10 @@ def build_cmd(cdp, minute, stop_hour, wait, out_path):
 
 def start_worker(cmd):
     kw = {}
-    if os.name == "nt":  # lepas dari proses Streamlit supaya tetap jalan
-        kw["creationflags"] = 0x00000008 | 0x00000200
+    if os.name == "nt":  # tanpa jendela & lepas dari grup proses Streamlit supaya tetap jalan
+        kw["creationflags"] = 0x08000000 | 0x00000200
     with open(LOG_FILE, "w", encoding="utf-8") as lf:
-        p = subprocess.Popen(cmd, cwd=BASE, stdout=lf, stderr=subprocess.STDOUT, **kw)
+        p = subprocess.Popen(cmd, cwd=BASE, stdout=lf, stderr=subprocess.STDOUT, env=ENV, **kw)
     PID_FILE.write_text(str(p.pid))
 
 
@@ -162,10 +167,10 @@ def load_sheet(sheet_id, tab):
     from google.oauth2.credentials import Credentials
 
     info = secret("gcp_oauth")
-    if info:
+    if info and (CLOUD or not TOKEN_FILE.exists()):
         creds = Credentials.from_authorized_user_info(dict(info))
-    else:  # lokal tanpa secrets.toml: pakai token hasil login worker
-        creds = Credentials.from_authorized_user_file(str(BASE / "authorized_user.json"))
+    else:  # di laptop: pakai akun Google yang sama dengan worker
+        creds = Credentials.from_authorized_user_file(str(TOKEN_FILE))
     ws = gspread.authorize(creds).open_by_key(sheet_id).worksheet(tab)
     rows = ws.get_all_values(value_render_option="UNFORMATTED_VALUE",
                              date_time_render_option="SERIAL_NUMBER")
@@ -183,8 +188,12 @@ def num(v):
 
 
 # ------------------------------------------------------------------- sidebar
-sheet_id = secret("sheet", "id", DEFAULT_SHEET_ID)
-sheet_tab = secret("sheet", "tab", DEFAULT_SHEET_TAB)
+if CLOUD:
+    sheet_id = secret("sheet", "id", CLOUD_SHEET_ID)
+    sheet_tab = secret("sheet", "tab", DEFAULT_TAB)
+else:
+    cfg = load_config()
+    sheet_id, sheet_tab = cfg["sheet_id"], cfg["sheet_tab"]
 
 st.sidebar.header("Pengaturan")
 if CLOUD:
@@ -198,10 +207,10 @@ else:
     out_name = st.sidebar.text_input("File hasil (CSV)", "shop_analytics_hourly.csv")
     out_path = (BASE / out_name).resolve()
 auto = st.sidebar.checkbox("Auto-refresh tiap 60 detik" if CLOUD else "Auto-refresh tiap 15 detik", value=False)
-if source == "Google Sheet":
+if source == "Google Sheet" and sheet_id:
     if st.sidebar.button("🔄 Muat ulang data Sheet"):
         load_sheet.clear()
-    st.sidebar.link_button("📄 Buka Google Sheet", f"https://docs.google.com/spreadsheets/d/{sheet_id}/edit")
+    st.sidebar.link_button("📄 Buka Google Sheet", sheet_url(sheet_id))
 if CLOUD:
     st.sidebar.info("Versi web hanya **menampilkan data**. Tombol Chrome, mulai/berhenti pengambilan "
                     "dan log ada di panel **laptop** (`py -m streamlit run shop_analytics_app.py`), "
@@ -212,6 +221,52 @@ st.title("📈 Shop Analytics — snapshot per jam")
 # ------------------------------------------------------------- Chrome & kontrol
 running = False
 if not CLOUD:
+    st.subheader("Google Sheet tujuan (output bot)")
+    with st.form("sheet_form"):
+        f1, f2 = st.columns([3, 1])
+        link = f1.text_input("Link atau ID Google Sheet", sheet_url(sheet_id) if sheet_id else "",
+                             placeholder="https://docs.google.com/spreadsheets/d/.../edit")
+        tab = f2.text_input("Nama tab", sheet_tab)
+        submitted = st.form_submit_button("💾 Simpan & tes koneksi")
+    if submitted:
+        new_id, new_tab = parse_sheet_id(link), tab.strip() or DEFAULT_TAB
+        if not new_id:
+            st.error("Link/ID Google Sheet tidak dikenali. Salin link lengkap dari address bar browser.")
+        elif not (BASE / "oauth_client.json").exists():
+            st.error("File oauth_client.json tidak ada di folder aplikasi. Minta ke pembuat aplikasi.")
+        else:
+            try:
+                with st.spinner("Menghubungi Google Sheet ... (pertama kali: login di tab browser yang terbuka)"):
+                    from shop_analytics_hourly import open_worksheet
+                    open_worksheet(new_id, new_tab)
+                save_config(new_id, new_tab)
+                load_sheet.clear()
+                st.session_state["sheet_saved"] = True
+                st.rerun()
+            except Exception as e:
+                st.error(f"Tidak tersimpan. Gagal membuka Google Sheet: {str(e) or repr(e)}")
+                st.caption("Pastikan akun Google yang login punya akses **Editor** ke sheet tersebut. "
+                           "Salah akun atau login kedaluwarsa? Klik **Ganti akun Google**, lalu simpan lagi.")
+    if st.session_state.pop("sheet_saved", False):
+        st.success("Tersimpan & terhubung. Data berikutnya dikirim ke sheet ini.")
+    if not sheet_id:
+        st.warning("Isi Google Sheet tujuan dulu sebelum mengambil data.")
+    if sheet_id and st.button("🧹 Rapikan baris dobel di Sheet",
+                              help="1 jam = 1 baris. Kalau 2 laptop sempat mengisi jam yang sama, "
+                                   "sisakan yang terbaik (ambil langsung > isi ulang > data lama)."):
+        try:
+            with st.spinner("Memeriksa Google Sheet ..."):
+                from shop_analytics_hourly import open_worksheet, dedupe_sheet
+                n = dedupe_sheet(open_worksheet(sheet_id, sheet_tab))
+            load_sheet.clear()
+            st.success(f"{n} baris dobel dihapus." if n else "Tidak ada baris dobel. Sheet sudah rapi.")
+        except Exception as e:
+            st.error(f"Gagal merapikan Sheet: {str(e) or repr(e)}")
+    if TOKEN_FILE.exists() and st.button("Ganti akun Google"):
+        TOKEN_FILE.unlink(missing_ok=True)
+        load_sheet.clear()
+        st.rerun()
+
     c1, c2 = st.columns(2)
     with c1:
         st.subheader("1. Chrome")
@@ -243,16 +298,17 @@ if not CLOUD:
         else:
             st.info("Mode jaga tidak berjalan.")
             b1, b2 = st.columns(2)
-            if b1.button("🧪 Tes ambil sekarang"):
+            if b1.button("🧪 Tes ambil sekarang", disabled=not sheet_id):
                 with st.spinner("Mengambil data... (bisa sampai beberapa menit)"):
                     try:
                         r = subprocess.run(build_cmd(cdp, minute, stop_hour, wait, out_path) + ["--once"],
-                                           cwd=BASE, capture_output=True, text=True,
+                                           cwd=BASE, capture_output=True, text=True, env=ENV,
+                                           encoding="utf-8", errors="replace",
                                            timeout=(int(wait) + 2) * 60 + 120)
                         st.code((r.stdout + r.stderr).strip() or "(tanpa output)")
                     except subprocess.TimeoutExpired:
                         st.error("Waktu habis. Cek apakah halaman Seller Center sudah login.")
-            if b2.button("▶ Mulai mode jaga"):
+            if b2.button("▶ Mulai mode jaga", disabled=not sheet_id):
                 start_worker(build_cmd(cdp, minute, stop_hour, wait, out_path))
                 time.sleep(1)
                 st.rerun()
@@ -270,12 +326,12 @@ else:
 # ----------------------------------------------------------------------- hasil
 st.subheader("Hasil")
 df, err = None, None
-if source == "Google Sheet":
+if source == "Google Sheet" and sheet_id:
     try:
         df = prepare(load_sheet(sheet_id, sheet_tab))
     except Exception as e:
         err = e
-else:
+elif source == "CSV lokal":
     df = load_csv(out_path)
 
 if err is not None:
